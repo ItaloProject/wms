@@ -4436,9 +4436,7 @@ const rlGrupos = computed(() => {
   }
   const pctHistorico = (h) => Number(h?.pct ?? 0)
 
-  const regMes  = registros.value.filter(r => matchISO(r.dataISO))
-
-  // Mapa rápido id → registro (deve ficar antes de histMes para usar no filtro)
+  // Mapa rápido id → registro (deve ficar antes de regMes/histMes)
   const regMap = new Map(registros.value.map(r => [String(r.id), r]))
 
   // Retorna a data dd/mm/yyyy da última etapa marcada como concluída no registro
@@ -4451,12 +4449,18 @@ const rlGrupos = computed(() => {
     return last.concluidaEm.split(', ')[0] || ''
   }
 
-  // Filtra historico pelo mês: âncora = última etapa concluída do registro, fallback = h.data
-  const histMes = historico.value.filter(h => {
-    const reg = regMap.get(String(h.processoId))
-    const cem = ultimaConcluidaEmDMY(reg)
-    return cem ? matchDMY(cem) : matchDMY(h.data)
-  })
+  // Âncora principal: data do contrato. Fallback: data de criação do processo.
+  const contratoOuCriacaoNoMes = (r) => {
+    const cv = r?.etapas?.find(e => e.key === 'contrato')?.valor
+    return cv ? matchDMY(cv) : matchISO(r.dataISO)
+  }
+
+  // Processos cujo contrato foi assinado no período (ou criados no período se sem contrato)
+  const regMes = registros.value.filter(contratoOuCriacaoNoMes)
+  const regMesIds = new Set(regMes.map(r => String(r.id)))
+
+  // Histórico de todos os processos do período (status = maior pct já alcançado)
+  const histMes = historico.value.filter(h => regMesIds.has(String(h.processoId)))
 
   // Maior pct do mês por processo (evita AND quando houve save posterior com pct menor)
   const aggMes = new Map()
@@ -4517,9 +4521,8 @@ const rlGrupos = computed(() => {
   // Processos marcados concluídos no banco → CONC (ex.: Baixa finalizada)
   for (const r of registros.value) {
     if (!r.concluido) continue
-    // Âncora = última etapa concluída; fallback para contrato autenticado
-    const cemR = ultimaConcluidaEmDMY(r)
-    if (cemR ? !matchDMY(cemR) : !contratoNoMes(r)) continue
+    // Âncora = data do contrato; fallback = data de criação
+    if (!contratoOuCriacaoNoMes(r)) continue
     const pid = String(r.id)
     if (conc.some(c => String(c.processoId) === pid)) continue
     const andIdx = and.findIndex(c => String(c.processoId) === pid)
