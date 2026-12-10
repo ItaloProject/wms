@@ -45,6 +45,9 @@
           <div class="form-eyebrow">Bem-vindo de volta</div>
           <h1 class="form-title">Faça seu login</h1>
           <p class="form-caption">Entre com suas credenciais para acessar o sistema</p>
+          <p v-if="sistemaSuspensoAviso" class="suspenso-aviso">
+            O sistema foi suspenso e sua sessão foi encerrada.
+          </p>
         </div>
 
         <q-form class="form-fields" @submit.prevent="onSubmit">
@@ -139,11 +142,12 @@
 </template>
 
 <script setup>
-import { computed, ref } from 'vue'
+import { computed, ref, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useQuasar } from 'quasar'
 import { findSector } from '../sectors'
 import { supabase } from '../lib/supabase'
+import { sessaoDeveEncerrar } from '../lib/sistema'
 
 const route  = useRoute()
 const router = useRouter()
@@ -161,6 +165,18 @@ const loading      = ref(false)
 const dialogReset  = ref(false)
 const resetEmail   = ref('')
 const resetLoading = ref(false)
+const sistemaSuspensoAviso = computed(() => route.query.suspenso === '1')
+
+onMounted(() => {
+  if (!sistemaSuspensoAviso.value) return
+  $q.notify({
+    type: 'warning',
+    icon: 'pause_circle',
+    message: 'O sistema foi suspenso e sua sessão foi encerrada.',
+    position: 'top',
+    timeout: 6000,
+  })
+})
 
 async function enviarReset() {
   if (!resetEmail.value.trim()) return
@@ -201,6 +217,11 @@ async function onSubmit() {
       password: password.value,
     })
     if (error) throw error
+    const { data: { session } } = await supabase.auth.getSession()
+    if (session && await sessaoDeveEncerrar(session)) {
+      await supabase.auth.signOut()
+      throw new Error('O sistema está suspenso. Apenas administradores podem entrar agora.')
+    }
     window.location.replace('/' + route.params.sector)
   } catch (err) {
     $q.notify({
@@ -376,6 +397,16 @@ async function onSubmit() {
   font-size: 0.88rem;
   margin: 0;
   line-height: 1.5;
+}
+.suspenso-aviso {
+  margin: 14px 0 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(239, 68, 68, 0.12);
+  border: 1px solid rgba(248, 113, 113, 0.35);
+  color: #fecaca;
+  font-size: 0.82rem;
+  line-height: 1.4;
 }
 
 /* ── Formulário ── */

@@ -2338,7 +2338,50 @@
               </div>
             </div>
 
-
+            <div v-if="isAdmin" class="pref-section">
+              <div class="pref-section-label">Sistema</div>
+              <div class="pref-card" :class="{ 'pref-card--suspenso': sistemaSuspenso }">
+                <div class="pref-card-head">
+                  <div
+                    class="pref-row-icon-wrap"
+                    :style="sistemaSuspenso ? 'background:rgba(239,68,68,0.15)' : 'background:rgba(90,184,46,0.15)'"
+                  >
+                    <q-icon
+                      :name="sistemaSuspenso ? 'pause_circle' : 'power_settings_new'"
+                      size="18px"
+                      :style="{ color: sistemaSuspenso ? '#f87171' : '#5ab82e' }"
+                    />
+                  </div>
+                  <div style="flex:1; min-width:0">
+                    <div class="pref-row-label">Suspender o sistema</div>
+                    <div class="pref-row-desc">Desconecta os usuários ativos e bloqueia novos acessos. Administradores continuam podendo entrar.</div>
+                  </div>
+                  <span class="pref-sistema-badge" :class="sistemaSuspenso ? 'pref-sistema-badge--off' : 'pref-sistema-badge--on'">
+                    {{ sistemaSuspenso ? 'Suspenso' : 'Operando' }}
+                  </span>
+                </div>
+                <div class="pref-divider" />
+                <div class="pref-sistema-actions">
+                  <div class="pref-row-desc" style="font-size:0.68rem">
+                    {{ sistemaSuspenso
+                      ? 'Usuários comuns não conseguem entrar até a reativação.'
+                      : 'O sistema está liberado para todos os usuários.' }}
+                  </div>
+                  <button
+                    class="pref-sistema-btn"
+                    :class="sistemaSuspenso ? 'pref-sistema-btn--on' : 'pref-sistema-btn--off'"
+                    :disabled="sistemaAcao"
+                    @click="confirmarSuspensao"
+                  >
+                    <q-spinner v-if="sistemaAcao" size="14px" color="white" />
+                    <template v-else>
+                      <q-icon :name="sistemaSuspenso ? 'play_arrow' : 'logout'" size="15px" />
+                      {{ sistemaSuspenso ? 'Reativar sistema' : 'Suspender e deslogar' }}
+                    </template>
+                  </button>
+                </div>
+              </div>
+            </div>
 
           </div>
         </div>
@@ -3234,6 +3277,7 @@ import { jsPDF } from 'jspdf'
 import autoTable from 'jspdf-autotable'
 import * as XLSX from 'xlsx'
 import { supabase, processoToDb, processoFromDb, historicoToDb, historicoFromDb, configToDb, configFromDb } from '../lib/supabase.js'
+import { definirSuspensaoSistema } from '../lib/sistema.js'
 import { r2Upload, r2Delete, r2ViewUrl, r2DownloadUrl } from '../lib/r2.js'
 
 const $q     = useQuasar()
@@ -3246,7 +3290,9 @@ supabase.auth.getSession().then(({ data: { session } }) => {
 supabase.auth.onAuthStateChange((_event, session) => {
   currentUser.value = session?.user ?? null
 })
-const isAdmin          = computed(() => currentUser.value?.user_metadata?.admin === true)
+const isAdmin          = computed(() => currentUser.value?.user_metadata?.admin === true || currentUser.value?.app_metadata?.admin === true)
+const sistemaSuspenso  = ref(false)
+const sistemaAcao      = ref(false)
 
 const copiado = ref('')
 
@@ -7629,7 +7675,10 @@ onMounted(async () => {
   await repararHistorico()
   await limparHistoricoSemNome()
 
-  if (cfg) Object.assign(configAPI.value, configFromDb(cfg))
+  if (cfg) {
+    Object.assign(configAPI.value, configFromDb(cfg))
+    sistemaSuspenso.value = !!cfg.sistema_suspenso
+  }
 
   // Sincroniza sócios extras do rascunho (localStorage) com o processo ativo no banco
   syncResumoAoProcesso()
@@ -7700,6 +7749,43 @@ function concluir() {
 async function fazerLogout() {
   await supabase.auth.signOut()
   router.push({ name: 'login', params: { sector: 'gerenciamento' } })
+}
+
+function confirmarSuspensao() {
+  if (sistemaSuspenso.value) {
+    executarSuspensao('reativar')
+    return
+  }
+  $q.dialog({
+    title: 'Suspender o sistema?',
+    message: 'Todos os usuários ativos serão desconectados agora. Enquanto estiver suspenso, só administradores conseguem entrar.',
+    cancel: { label: 'Cancelar', flat: true, color: 'white' },
+    ok: { label: 'Suspender e deslogar', flat: true, color: 'negative' },
+    persistent: true,
+    dark: true,
+  }).onOk(() => executarSuspensao('suspender'))
+}
+
+async function executarSuspensao(acao) {
+  sistemaAcao.value = true
+  try {
+    const resultado = await definirSuspensaoSistema(acao)
+    sistemaSuspenso.value = acao === 'suspender'
+    const sessoes = resultado.deslogados != null ? ` ${resultado.deslogados} sessão(ões) encerrada(s) no servidor.` : ''
+    $q.notify({
+      icon: acao === 'suspender' ? 'pause_circle' : 'play_circle',
+      color: acao === 'suspender' ? 'warning' : 'positive',
+      message: acao === 'suspender'
+        ? `Sistema suspenso.${sessoes || ' Os usuários ativos serão desconectados.'}`
+        : 'Sistema reativado. Os usuários já podem entrar.',
+      position: 'top',
+      timeout: 4000,
+    })
+  } catch (err) {
+    $q.notify({ type: 'negative', message: err.message || 'Não foi possível alterar o sistema.', position: 'top', timeout: 6000 })
+  } finally {
+    sistemaAcao.value = false
+  }
 }
 
 async function selecionarPrazo(nivel) {
@@ -11590,6 +11676,36 @@ const alerts = [
 }
 .pref-alerta-cfg-btn:hover { background: rgba(255,255,255,0.1); color: #fff; }
 
+.pref-card--suspenso { border-color: rgba(248,113,113,0.35); }
+.pref-sistema-badge {
+  font-size: 0.62rem; font-weight: 800; padding: 3px 9px; border-radius: 20px;
+  flex-shrink: 0; letter-spacing: 0.04em; text-transform: uppercase;
+}
+.pref-sistema-badge--on {
+  background: rgba(90,184,46,0.15); color: #5ab82e; border: 1px solid rgba(90,184,46,0.35);
+}
+.pref-sistema-badge--off {
+  background: rgba(239,68,68,0.15); color: #f87171; border: 1px solid rgba(248,113,113,0.35);
+}
+.pref-sistema-actions {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+}
+.pref-sistema-btn {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 8px 14px; border-radius: 9px;
+  font-size: 0.78rem; font-weight: 700; font-family: inherit; cursor: pointer;
+  border: 1px solid transparent; transition: background 0.18s;
+}
+.pref-sistema-btn:disabled { opacity: 0.6; cursor: default; }
+.pref-sistema-btn--off {
+  background: rgba(239,68,68,0.14); color: #f87171; border-color: rgba(248,113,113,0.35);
+}
+.pref-sistema-btn--off:hover:not(:disabled) { background: rgba(239,68,68,0.24); }
+.pref-sistema-btn--on {
+  background: rgba(90,184,46,0.14); color: #5ab82e; border-color: rgba(90,184,46,0.35);
+}
+.pref-sistema-btn--on:hover:not(:disabled) { background: rgba(90,184,46,0.24); }
+
 /* ══ RELATÓRIOS ══ */
 .rl-page { animation: card-in 0.25s ease both; }
 
@@ -11802,6 +11918,9 @@ const alerts = [
 .wms-app--light .pref-tag-soon {
   background: rgba(15,23,42,0.07) !important; color: rgba(15,23,42,0.35) !important;
 }
+.wms-app--light .pref-card--suspenso { border-color: rgba(220,38,38,0.28) !important; }
+.wms-app--light .pref-sistema-badge--off { color: #dc2626 !important; background: rgba(220,38,38,0.08) !important; }
+.wms-app--light .pref-sistema-btn--off { color: #dc2626 !important; background: rgba(220,38,38,0.08) !important; }
 
 /* ── Light mode: Resumo ── */
 .wms-app--light .rp-title {

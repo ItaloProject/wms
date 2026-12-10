@@ -6,6 +6,7 @@ import PessoalPage from '../pages/PessoalPage.vue'
 import ResetSenhaPage from '../pages/ResetSenhaPage.vue'
 import { findSector } from '../sectors'
 import { supabase } from '../lib/supabase'
+import { sessaoDeveEncerrar } from '../lib/sistema'
 
 const router = createRouter({
   history: createWebHistory(),
@@ -41,7 +42,12 @@ const router = createRouter({
 router.beforeEach(async (to) => {
   if (!to.meta.requiresAuth) return true
   const { data: { session } } = await supabase.auth.getSession()
-  if (!session) return { name: 'login', params: { sector: 'gerenciamento' } }
+  const sector = to.name === 'pessoal' ? 'pessoal' : 'gerenciamento'
+  if (!session) return { name: 'login', params: { sector } }
+  if (await sessaoDeveEncerrar(session)) {
+    await supabase.auth.signOut()
+    return { name: 'login', params: { sector }, query: { suspenso: '1' } }
+  }
   return true
 })
 
