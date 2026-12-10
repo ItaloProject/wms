@@ -45,7 +45,10 @@
           <div class="form-eyebrow">Bem-vindo de volta</div>
           <h1 class="form-title">Faça seu login</h1>
           <p class="form-caption">Entre com suas credenciais para acessar o sistema</p>
-          <p v-if="sistemaSuspensoAviso" class="suspenso-aviso">
+          <p v-if="contaDesativadaAviso" class="suspenso-aviso">
+            Sua conta foi desativada. Fale com o administrador.
+          </p>
+          <p v-else-if="sistemaSuspensoAviso" class="suspenso-aviso">
             O sistema foi suspenso e sua sessão foi encerrada.
           </p>
         </div>
@@ -147,7 +150,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { useQuasar } from 'quasar'
 import { findSector } from '../sectors'
 import { supabase } from '../lib/supabase'
-import { sessaoDeveEncerrar } from '../lib/sistema'
+import { motivoEncerramentoSessao } from '../lib/sistema'
 
 const route  = useRoute()
 const router = useRouter()
@@ -166,8 +169,19 @@ const dialogReset  = ref(false)
 const resetEmail   = ref('')
 const resetLoading = ref(false)
 const sistemaSuspensoAviso = computed(() => route.query.suspenso === '1')
+const contaDesativadaAviso = computed(() => route.query.conta === 'desativada')
 
 onMounted(() => {
+  if (contaDesativadaAviso.value) {
+    $q.notify({
+      type: 'warning',
+      icon: 'person_off',
+      message: 'Sua conta foi desativada. Fale com o administrador.',
+      position: 'top',
+      timeout: 6000,
+    })
+    return
+  }
   if (!sistemaSuspensoAviso.value) return
   $q.notify({
     type: 'warning',
@@ -218,17 +232,24 @@ async function onSubmit() {
     })
     if (error) throw error
     const { data: { session } } = await supabase.auth.getSession()
-    if (session && await sessaoDeveEncerrar(session)) {
+    const motivo = session ? await motivoEncerramentoSessao(session) : null
+    if (motivo) {
       await supabase.auth.signOut()
-      throw new Error('O sistema está suspenso. Apenas administradores podem entrar agora.')
+      throw new Error(motivo === 'conta'
+        ? 'Sua conta foi desativada. Fale com o administrador.'
+        : 'O sistema está suspenso. Apenas administradores podem entrar agora.')
     }
     window.location.replace('/' + route.params.sector)
   } catch (err) {
+    const bruto = err.message || ''
+    const message = bruto === 'Invalid login credentials'
+      ? 'E-mail ou senha incorretos.'
+      : /banned/i.test(bruto)
+        ? 'Sua conta foi desativada. Fale com o administrador.'
+        : (bruto || 'Erro ao fazer login.')
     $q.notify({
       type:     'negative',
-      message:  err.message === 'Invalid login credentials'
-                  ? 'E-mail ou senha incorretos.'
-                  : (err.message || 'Erro ao fazer login.'),
+      message,
       position: 'top',
       timeout:  4000,
     })

@@ -6,7 +6,7 @@ import PessoalPage from '../pages/PessoalPage.vue'
 import ResetSenhaPage from '../pages/ResetSenhaPage.vue'
 import { findSector } from '../sectors'
 import { supabase } from '../lib/supabase'
-import { sessaoDeveEncerrar } from '../lib/sistema'
+import { motivoEncerramentoSessao } from '../lib/sistema'
 
 const router = createRouter({
   history: createWebHistory(),
@@ -44,9 +44,11 @@ router.beforeEach(async (to) => {
   const { data: { session } } = await supabase.auth.getSession()
   const sector = to.name === 'pessoal' ? 'pessoal' : 'gerenciamento'
   if (!session) return { name: 'login', params: { sector } }
-  if (await sessaoDeveEncerrar(session)) {
+  const motivo = await motivoEncerramentoSessao(session)
+  if (motivo) {
     await supabase.auth.signOut()
-    return { name: 'login', params: { sector }, query: { suspenso: '1' } }
+    const query = motivo === 'conta' ? { conta: 'desativada' } : { suspenso: '1' }
+    return { name: 'login', params: { sector }, query }
   }
   return true
 })

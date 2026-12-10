@@ -2383,6 +2383,61 @@
               </div>
             </div>
 
+            <div v-if="isAdmin" class="pref-section pref-section--wide">
+              <div class="pref-section-label">Usuários</div>
+              <div class="pref-card">
+                <div class="pref-card-head">
+                  <div class="pref-row-icon-wrap" style="background:rgba(59,130,246,0.15)">
+                    <q-icon name="group" size="18px" style="color:#93c5fd" />
+                  </div>
+                  <div style="flex:1; min-width:0">
+                    <div class="pref-row-label">Desativar usuários</div>
+                    <div class="pref-row-desc">Encerra a sessão de uma pessoa e impede o próximo login. O sistema continua disponível para os demais.</div>
+                  </div>
+                </div>
+                <div class="pref-divider" />
+
+                <div v-if="usuariosCarregando" class="pref-usuarios-vazio">
+                  <q-spinner size="18px" color="primary" />
+                  Carregando usuários
+                </div>
+                <div v-else-if="usuariosErro" class="pref-usuarios-erro">{{ usuariosErro }}</div>
+                <div v-else-if="usuariosLista.length === 0" class="pref-usuarios-vazio">
+                  Nenhum usuário apareceu ainda. A lista é preenchida quando alguém entra no sistema.
+                </div>
+                <div v-else class="pref-usuarios">
+                  <div v-for="u in usuariosLista" :key="u.user_id" class="pref-usuario">
+                    <div class="pref-row-icon-wrap" style="background:rgba(255,255,255,0.06)">
+                      <q-icon name="person" size="16px" style="color:rgba(255,255,255,0.7)" />
+                    </div>
+                    <div class="pref-usuario-dados">
+                      <div class="pref-usuario-nome">
+                        {{ u.nome || u.email?.split('@')[0] || 'Usuário' }}
+                        <span v-if="u.user_id === currentUser?.id" class="pref-usuario-voce">Você</span>
+                      </div>
+                      <div class="pref-usuario-email">{{ u.email || 'Sem e-mail' }}</div>
+                    </div>
+                    <span class="pref-sistema-badge" :class="u.desativado ? 'pref-sistema-badge--off' : 'pref-sistema-badge--on'">
+                      {{ u.desativado ? 'Desativado' : 'Ativo' }}
+                    </span>
+                    <button
+                      v-if="u.user_id !== currentUser?.id"
+                      class="pref-sistema-btn"
+                      :class="u.desativado ? 'pref-sistema-btn--on' : 'pref-sistema-btn--off'"
+                      :disabled="usuarioAcaoId === u.user_id"
+                      @click="confirmarAcessoUsuario(u)"
+                    >
+                      <q-spinner v-if="usuarioAcaoId === u.user_id" size="14px" color="white" />
+                      <template v-else>
+                        <q-icon :name="u.desativado ? 'how_to_reg' : 'person_off'" size="15px" />
+                        {{ u.desativado ? 'Reativar' : 'Desativar' }}
+                      </template>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
           </div>
         </div>
 
@@ -3277,7 +3332,7 @@ import { jsPDF } from 'jspdf'
 import autoTable from 'jspdf-autotable'
 import * as XLSX from 'xlsx'
 import { supabase, processoToDb, processoFromDb, historicoToDb, historicoFromDb, configToDb, configFromDb } from '../lib/supabase.js'
-import { definirSuspensaoSistema } from '../lib/sistema.js'
+import { definirSuspensaoSistema, listarUsuariosAcesso, definirAcessoUsuario } from '../lib/sistema.js'
 import { r2Upload, r2Delete, r2ViewUrl, r2DownloadUrl } from '../lib/r2.js'
 
 const $q     = useQuasar()
@@ -3293,6 +3348,10 @@ supabase.auth.onAuthStateChange((_event, session) => {
 const isAdmin          = computed(() => currentUser.value?.user_metadata?.admin === true || currentUser.value?.app_metadata?.admin === true)
 const sistemaSuspenso  = ref(false)
 const sistemaAcao      = ref(false)
+const usuariosLista    = ref([])
+const usuariosCarregando = ref(false)
+const usuariosErro     = ref('')
+const usuarioAcaoId    = ref(null)
 
 const copiado = ref('')
 
@@ -3413,6 +3472,9 @@ const nomeUsuarioLogado = computed(() =>
 const drawer = ref(true)
 const _navSalvo = JSON.parse(localStorage.getItem('wms_nav_state') || 'null')
 const activeNav  = ref(_navSalvo?.activeNav  || 'Dashboard')
+watch([activeNav, isAdmin], ([nav, admin]) => {
+  if (nav === 'Preferências' && admin) carregarUsuarios()
+}, { immediate: true })
 
 const lightMode = ref(JSON.parse(localStorage.getItem('wms_light_mode') || 'false'))
 watch(lightMode, v => localStorage.setItem('wms_light_mode', JSON.stringify(v)))
@@ -7788,6 +7850,61 @@ async function executarSuspensao(acao) {
   }
 }
 
+async function carregarUsuarios() {
+  if (!isAdmin.value) return
+  usuariosCarregando.value = true
+  usuariosErro.value = ''
+  try {
+    const lista = await listarUsuariosAcesso()
+    usuariosLista.value = [...lista].sort((a, b) =>
+      Number(!!a.desativado) - Number(!!b.desativado)
+      || String(a.nome || a.email).localeCompare(String(b.nome || b.email), 'pt')
+    )
+  } catch (err) {
+    usuariosLista.value = []
+    usuariosErro.value = err.message || 'Não foi possível carregar os usuários.'
+  } finally {
+    usuariosCarregando.value = false
+  }
+}
+
+function confirmarAcessoUsuario(usuario) {
+  if (!usuario.desativado) {
+    const nome = usuario.nome || usuario.email || 'este usuário'
+    $q.dialog({
+      title: 'Desativar usuário?',
+      message: `${nome} será desconectado e não conseguirá entrar até ser reativado. O sistema continua no ar para as outras pessoas.`,
+      cancel: { label: 'Cancelar', flat: true, color: 'white' },
+      ok: { label: 'Desativar', flat: true, color: 'negative' },
+      persistent: true,
+      dark: true,
+    }).onOk(() => executarAcessoUsuario(usuario, 'desativar'))
+    return
+  }
+  executarAcessoUsuario(usuario, 'reativar')
+}
+
+async function executarAcessoUsuario(usuario, acao) {
+  usuarioAcaoId.value = usuario.user_id
+  try {
+    await definirAcessoUsuario(usuario.user_id, acao)
+    usuario.desativado = acao === 'desativar'
+    const nome = usuario.nome || usuario.email || 'Usuário'
+    $q.notify({
+      icon: acao === 'desativar' ? 'person_off' : 'how_to_reg',
+      color: acao === 'desativar' ? 'warning' : 'positive',
+      message: acao === 'desativar'
+        ? `${nome} foi desativado e a sessão será encerrada.`
+        : `${nome} pode entrar novamente.`,
+      position: 'top',
+    })
+  } catch (err) {
+    $q.notify({ type: 'negative', message: err.message || 'Não foi possível alterar o usuário.', position: 'top', timeout: 6000 })
+  } finally {
+    usuarioAcaoId.value = null
+  }
+}
+
 async function selecionarPrazo(nivel) {
   dialogPrazo.value = false
   await salvarRegistro(nivel)
@@ -11705,6 +11822,32 @@ const alerts = [
   background: rgba(90,184,46,0.14); color: #5ab82e; border-color: rgba(90,184,46,0.35);
 }
 .pref-sistema-btn--on:hover:not(:disabled) { background: rgba(90,184,46,0.24); }
+.pref-section--wide { grid-column: 1 / -1; }
+.pref-usuarios { display: flex; flex-direction: column; }
+.pref-usuario {
+  display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+  padding: 10px 0; border-bottom: 1px solid rgba(255,255,255,0.06);
+}
+.pref-usuario:last-child { border-bottom: none; }
+.pref-usuario-dados { flex: 1; min-width: 0; }
+.pref-usuario-nome {
+  color: white; font-size: 0.86rem; font-weight: 700;
+  display: flex; align-items: center; gap: 8px;
+}
+.pref-usuario-email {
+  color: rgba(255,255,255,0.45); font-size: 0.74rem;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.pref-usuario-voce {
+  font-size: 0.6rem; font-weight: 800; letter-spacing: 0.04em; text-transform: uppercase;
+  padding: 2px 7px; border-radius: 20px;
+  background: rgba(147,197,253,0.15); color: #93c5fd; border: 1px solid rgba(147,197,253,0.35);
+}
+.pref-usuarios-vazio, .pref-usuarios-erro {
+  display: flex; align-items: center; gap: 8px;
+  color: rgba(255,255,255,0.45); font-size: 0.78rem;
+}
+.pref-usuarios-erro { color: #fca5a5; }
 
 /* ══ RELATÓRIOS ══ */
 .rl-page { animation: card-in 0.25s ease both; }
@@ -11921,6 +12064,9 @@ const alerts = [
 .wms-app--light .pref-card--suspenso { border-color: rgba(220,38,38,0.28) !important; }
 .wms-app--light .pref-sistema-badge--off { color: #dc2626 !important; background: rgba(220,38,38,0.08) !important; }
 .wms-app--light .pref-sistema-btn--off { color: #dc2626 !important; background: rgba(220,38,38,0.08) !important; }
+.wms-app--light .pref-usuario { border-bottom-color: rgba(15,23,42,0.06) !important; }
+.wms-app--light .pref-usuario-nome { color: #0f172a !important; }
+.wms-app--light .pref-usuario-email, .wms-app--light .pref-usuarios-vazio { color: rgba(15,23,42,0.5) !important; }
 
 /* ── Light mode: Resumo ── */
 .wms-app--light .rp-title {
