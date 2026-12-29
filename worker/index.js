@@ -112,13 +112,20 @@ async function fetchSupabase(env, path) {
   return res.json()
 }
 
+// Dia (YYYY-MM-DD) no horário de Brasília (UTC-3)
+function diaBRT(ms) {
+  return new Date(ms - 3 * 3600000).toISOString().slice(0, 10)
+}
+
+// data_vencimento chega do Supabase como timestamp completo
+// (2026-09-19T12:17:27+00:00), mas aceita também só a data (2026-09-19).
 function diasRestantes(reg) {
   if (!reg.data_vencimento) return 999
-  const venc = new Date(reg.data_vencimento + 'T00:00:00')
-  if (isNaN(venc.getTime())) return 999
-  const hoje = new Date()
-  hoje.setHours(0, 0, 0, 0)
-  return Math.ceil((venc - hoje) / 86400000)
+  const valor = String(reg.data_vencimento)
+  const ms = Date.parse(valor)
+  if (isNaN(ms)) return 999
+  const venc = valor.length === 10 ? valor : diaBRT(ms)
+  return Math.round((Date.parse(venc) - Date.parse(diaBRT(Date.now()))) / 86400000)
 }
 
 // Meia-noite de hoje no horário de Brasília (UTC-3), convertida para UTC
@@ -307,7 +314,7 @@ async function run(env, modoCompleto = true) {
   if (!pronto) { console.log('[WMS] API não configurada'); return }
 
   // 2. Processos ativos (inclui proximo_passo e created_at)
-  const processos = await fetchSupabase(env, '/rest/v1/processos?concluido=eq.false&select=*')
+  const processos = await fetchSupabase(env, '/rest/v1/processos?concluido=eq.false&deleted_at=is.null&select=*')
   console.log('[WMS] processos ativos:', processos?.length ?? 0)
   if (!processos?.length) return
 
