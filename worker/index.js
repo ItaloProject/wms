@@ -3,6 +3,9 @@
  * Horários (BRT = UTC-3): 07:50 → 10:50 UTC | 15:00 → 18:00 UTC
  */
 
+import { diasRestantes, hojeInicioUTC } from './datas.js'
+import { gerarImagem, listarVencidos, montarHtml, montarTextos } from './alertaImagem.js'
+
 export default {
   async scheduled(event, env, ctx) {
     // O cron de 5 em 5 min é só a fila de e-mails. Sem essa separação ele cairia
@@ -119,29 +122,6 @@ async function fetchSupabase(env, path) {
     },
   })
   return res.json()
-}
-
-// Dia (YYYY-MM-DD) no horário de Brasília (UTC-3)
-function diaBRT(ms) {
-  return new Date(ms - 3 * 3600000).toISOString().slice(0, 10)
-}
-
-// data_vencimento chega do Supabase como timestamp completo
-// (2026-09-19T12:17:27+00:00), mas aceita também só a data (2026-09-19).
-function diasRestantes(reg) {
-  if (!reg.data_vencimento) return 999
-  const valor = String(reg.data_vencimento)
-  const ms = Date.parse(valor)
-  if (isNaN(ms)) return 999
-  const venc = valor.length === 10 ? valor : diaBRT(ms)
-  return Math.round((Date.parse(venc) - Date.parse(diaBRT(Date.now()))) / 86400000)
-}
-
-// Meia-noite de hoje no horário de Brasília (UTC-3), convertida para UTC
-function hojeInicioUTC() {
-  const brtNow = new Date(Date.now() - 3 * 3600000)
-  brtNow.setUTCHours(0, 0, 0, 0)
-  return new Date(brtNow.getTime() + 3 * 3600000)
 }
 
 function montarMensagem(processos, historico, modoCompleto = true) {
@@ -309,6 +289,50 @@ async function enviarWhatsApp(cfg, numero, texto) {
   }
 }
 
+// multipart em vez de base64: não gasta CPU do Worker convertendo a imagem
+async function enviarImagem(cfg, numero, imagem, legenda) {
+  const form = new FormData()
+  form.append('number', numero)
+  form.append('mediatype', 'image')
+  form.append('mimetype', 'image/png')
+  form.append('fileName', 'alerta-prazos.png')
+  form.append('caption', legenda)
+  form.append('file', imagem, 'alerta-prazos.png')
+  const base = cfg.url.replace(/\/$/, '')
+  const res = await fetch(`${base}/message/sendMedia/${cfg.evolution_instance || 'wms'}`, {
+    method: 'POST', headers: { apikey: cfg.token }, body: form,
+  })
+  const body = await res.text()
+  console.log('[WMS] evolution imagem:', res.status, body.slice(0, 200))
+  if (!res.ok) throw new Error(`Evolution ${res.status}`)
+}
+
+// Imagem com legenda quando há vencidos. Devolve null para seguir só com texto.
+async function prepararImagem(env, cfg, processos, historico, modoCompleto) {
+  if (cfg.provider === 'zapi' || !env.GOTENBERG_URL || !env.APP_URL) return null
+  if (!listarVencidos(processos).length) return null
+  try {
+    const appUrl = env.APP_URL.replace(/\/$/, '')
+    const { html, altura } = montarHtml(processos, appUrl)
+    const imagem = await gerarImagem(env.GOTENBERG_URL, html, altura)
+    return { imagem, ...montarTextos(processos, historico, modoCompleto, appUrl) }
+  } catch (err) {
+    console.error('[WMS] imagem falhou, enviando texto:', err.message)
+    return null
+  }
+}
+
+async function enviarAlerta(cfg, numero, texto, comImagem) {
+  if (!comImagem) return enviarWhatsApp(cfg, numero, texto)
+  try {
+    await enviarImagem(cfg, numero, comImagem.imagem, comImagem.legenda)
+  } catch (err) {
+    console.error(`[WMS] imagem para ${numero} falhou, enviando texto:`, err.message)
+    return enviarWhatsApp(cfg, numero, texto)
+  }
+  if (comImagem.continuacao) await enviarWhatsApp(cfg, numero, comImagem.continuacao)
+}
+
 // ── Lógica principal ────────────────────────────────────────────────────────
 
 async function run(env, modoCompleto = true) {
@@ -335,8 +359,9 @@ async function run(env, modoCompleto = true) {
   console.log('[WMS] mensagem:', msg ? `${msg.length} chars` : 'nenhuma (sem alertas)')
   if (!msg) return
 
-  // 5. Enviar
+  // 5. Enviar (imagem com legenda; se ela falhar, a mensagem em texto)
+  const comImagem = await prepararImagem(env, cfg, processos, historico, modoCompleto)
   const numeros = env.NUMEROS_ALERTA.split(',').map(n => n.trim()).filter(Boolean)
-  const results = await Promise.allSettled(numeros.map(num => enviarWhatsApp(cfg, num, msg)))
+  const results = await Promise.allSettled(numeros.map(num => enviarAlerta(cfg, num, msg, comImagem)))
   results.forEach((r, i) => console.log(`[WMS] envio[${numeros[i]}]:`, r.status, r.reason?.message || 'ok'))
 }
