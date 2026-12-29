@@ -119,13 +119,17 @@ async function converterDocxPdf(request, env) {
 
 // ── Helpers ────────────────────────────────────────────────────────────────
 
+// Chave privada do servidor. A pública só serve enquanto o banco não exige login
+// (scripts/seguranca/2_aplicar.sql); depois disso ela não lê mais nada.
 async function fetchSupabase(env, path) {
+  const chave = env.SUPABASE_SERVICE_ROLE_KEY || env.SUPABASE_ANON_KEY
   const res = await fetch(`${env.SUPABASE_URL}${path}`, {
     headers: {
-      apikey:        env.SUPABASE_ANON_KEY,
-      Authorization: `Bearer ${env.SUPABASE_ANON_KEY}`,
+      apikey:        chave,
+      Authorization: `Bearer ${chave}`,
     },
   })
+  if (!res.ok) throw new Error(`Supabase ${res.status}: ${(await res.text()).slice(0, 200)}`)
   return res.json()
 }
 
