@@ -7,7 +7,7 @@ const DATA_FILE   = join(__dirname, 'wms-data.json')
 const CONFIG_FILE = join(__dirname, 'wms-config.json')
 const PORT = 3456
 
-const NUMEROS_ALERTA = ['5599984491810']
+const NUMEROS_ALERTA = ['5599981763453']
 const HORARIOS = [{ h: 7, m: 50 }, { h: 15, m: 0 }]
 
 // ── Persistência ──────────────────────────────────────────────────────────────
