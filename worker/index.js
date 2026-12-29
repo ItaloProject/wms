@@ -43,6 +43,14 @@ export default {
       const r = await processarEmailsAgendados(env)
       return new Response(`✅ Fila de e-mails: ${r}`, { status: 200 })
     }
+    // Confere se o Worker lê o banco com a chave privada. Não envia nada nem expõe
+    // dados: emails_enviados só é legível por quem está logado ou pelo servidor.
+    if (url.pathname === '/saude') {
+      const ok = await fetchSupabase(env, '/rest/v1/emails_enviados?select=processo_id&limit=1')
+        .then(linhas => linhas.length > 0)
+        .catch(err => { console.error('[saude]', err.message); return false })
+      return new Response(ok ? 'banco: ok' : 'banco: sem acesso', { status: ok ? 200 : 503 })
+    }
     if (url.pathname === '/converter') {
       return converterDocxPdf(request, env)
     }
