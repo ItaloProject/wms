@@ -3,7 +3,7 @@
  * Horários (BRT = UTC-3): 07:50 → 10:50 UTC | 15:00 → 18:00 UTC
  */
 
-import { diasRestantes, hojeInicioUTC } from './datas.js'
+import { diasRestantes, feriadoNacional, hojeInicioUTC } from './datas.js'
 import { gerarImagem, listarVencidos, montarHtml, montarTextos } from './alertaImagem.js'
 
 export default {
@@ -12,6 +12,11 @@ export default {
     // no run() e dispararia os alertas de WhatsApp a cada 5 minutos.
     if (event.cron === CRON_EMAILS) {
       ctx.waitUntil(processarEmailsAgendados(env))
+      return
+    }
+    const feriado = feriadoNacional(event.scheduledTime)
+    if (feriado) {
+      console.log('[WMS] feriado nacional, sem alerta:', feriado)
       return
     }
     // 10:50 UTC = 07:50 BRT → resumo completo | 18:00 UTC = 15:00 BRT → só urgências
