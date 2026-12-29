@@ -2314,7 +2314,7 @@
                   </div>
                   <div>
                     <div class="pref-row-label">Alertas de Prazo via WhatsApp</div>
-                    <div class="pref-row-desc">Notificação automática ao abrir o sistema e a cada hora</div>
+                    <div class="pref-row-desc">Envio automático de segunda a sexta, às 07:50 e às 15:00</div>
                   </div>
                 </div>
                 <div class="pref-divider" />
@@ -2333,7 +2333,7 @@
                   </button>
                 </div>
                 <div class="pref-row-desc q-mt-xs" style="font-size:0.68rem">
-                  Processos urgentes, priorizar ou vencidos nos próximos 3 dias. Cada processo é alertado apenas uma vez por dia.
+                  Processos vencidos, urgentes ou que vencem nos próximos 3 dias. O teste vai só para {{ NUMERO_TESTE_ALERTA }}.
                 </div>
               </div>
             </div>
@@ -6133,8 +6133,11 @@ function montarMensagem(prazo = 'normal') {
   return `${emoji} *PRAZO: ${label}*\n\n📋 *RESUMO GERAL*\n*RELAÇÃO DE DOCUMENTOS PARA ABERTURA DA EMPRESA LTDA UNIPESSOAL*\n\n🏢 *EMPRESA* — _Fotos legíveis obrigatórias_\n${linhaEmpresa}\n\n👤 *SÓCIO*\n${linhaSocio}\n\n💰 *TAXAS*\n${linhaTaxas}\n\n_Enviado via WMS Consultoria_`
 }
 
-// Números fixos que recebem alertas automáticos de prazo
+// Quem recebe os alertas automáticos — só para exibição.
+// O envio usa NUMEROS_ALERTA do wrangler.toml; manter os dois iguais.
 const NUMEROS_ALERTA = ['5599981763453', '559882624491', '559888435550', '559885928114']
+// Único número que recebe o teste manual
+const NUMERO_TESTE_ALERTA = '5599981763453'
 
 // Envia para um número específico (sem depender do configAPI.telefone)
 async function enviarWhatsAppPara(numero, texto) {
@@ -6175,35 +6178,9 @@ async function enviarWhatsApp(texto) {
   return enviarWhatsAppPara(cfg.telefone, texto)
 }
 
-// ── Alertas automáticos de prazo ──
-const HORARIOS_ALERTA = [{ h: 7, m: 50 }]
-let alertaInterval = null
-
-function agendarProximoAlerta() {
-  const agora = new Date()
-  const hoje  = new Date(agora.getFullYear(), agora.getMonth(), agora.getDate())
-  let menorDiff = null
-  let proximoSlot = HORARIOS_ALERTA[0]
-  for (const slot of HORARIOS_ALERTA) {
-    const alvo = new Date(hoje.getTime() + slot.h * 3600000 + slot.m * 60000)
-    const diff = alvo - agora
-    if (diff > 0 && (menorDiff === null || diff < menorDiff)) {
-      menorDiff   = diff
-      proximoSlot = slot
-    }
-  }
-  // Se já passou de todos os horários de hoje, agenda para o primeiro de amanhã
-  if (menorDiff === null) {
-    const amanha = new Date(hoje.getTime() + 86400000)
-    proximoSlot = HORARIOS_ALERTA[0]
-    menorDiff   = new Date(amanha.getTime() + proximoSlot.h * 3600000 + proximoSlot.m * 60000) - agora
-  }
-  alertaInterval = setTimeout(async () => {
-    await alertarPrazosWhatsApp(proximoSlot)
-    agendarProximoAlerta()
-  }, menorDiff)
-}
-
+// ── Resumo de prazos (teste manual) ──
+// O envio automático é só do Worker (worker/index.js). A tela não agenda nada:
+// cada navegador aberto no horário mandava uma cópia para a equipe.
 function montarMensagemConsolidada(processos, hist = [], aguardando = []) {
   const hoje = new Date()
   const hojeStr = hoje.toLocaleDateString('pt-BR')
@@ -6287,57 +6264,6 @@ function montarMensagemConsolidada(processos, hist = [], aguardando = []) {
   return msg
 }
 
-async function alertarPrazosWhatsApp(slot = HORARIOS_ALERTA[0]) {
-  const cfg = configAPI.value
-  const pronto = cfg.provider === 'zapi' ? (cfg.zInstanceId && cfg.zToken) : (cfg.url && cfg.token)
-  if (!pronto) return
-
-  const hoje  = new Date().toDateString()
-  const slotId = `${String(slot.h).padStart(2,'0')}h${String(slot.m).padStart(2,'0')}`
-
-  // Lock atômico por slot/dia — padrão write-then-verify para múltiplas abas
-  // Cada aba grava sua própria claim ID e relê para ver se "ganhou" a disputa
-  const lockKey   = `wms_alerta_lock_${hoje}_${slotId}`
-  const minhaClaim = `${Date.now()}_${Math.random().toString(36).slice(2)}`
-
-  if (localStorage.getItem(lockKey)) return          // já enviado por outra aba
-
-  localStorage.setItem(lockKey, minhaClaim)          // reivindica o lock
-  await new Promise(r => setTimeout(r, 80 + Math.random() * 120))  // aguarda ~80-200ms
-  if (localStorage.getItem(lockKey) !== minhaClaim) return  // outra aba ganhou a disputa
-
-  const chave = `wms_alertas_${hoje}_${slotId}`
-  const jaAlertados = new Set(JSON.parse(localStorage.getItem(chave) || '[]'))
-
-  // Busca dados frescos do banco para evitar estado stale de outra aba/sessão
-  try {
-    const { data: procsFresc } = await supabase
-      .from('processos').select('*').is('deleted_at', null).order('created_at', { ascending: false })
-    if (procsFresc?.length) registros.value = procsFresc.map(processoFromDb)
-  } catch { /* silencioso — usa dados em memória se falhar */ }
-
-  const novos = registrosAtivos.value.filter(r => {
-    if (jaAlertados.has(String(r.id))) return false
-    const d = diasRestantes(r)
-    return d < 0 || d <= 3 || (r.prazo || 'normal') === 'urgente'
-  })
-
-  const novosAguardando = registrosAguardandoCliente.value.filter(r => {
-    if (jaAlertados.has(`ag_${r.id}`)) return false
-    return diasRestantes(r) < 0
-  })
-
-  if (!novos.length && !novosAguardando.length) return
-
-  const msg = montarMensagemConsolidada(novos, historico.value, novosAguardando)
-  if (!msg) return
-
-  await Promise.all(NUMEROS_ALERTA.map(num => enviarWhatsAppPara(num, msg)))
-  novos.forEach(r => jaAlertados.add(String(r.id)))
-  novosAguardando.forEach(r => jaAlertados.add(`ag_${r.id}`))
-  localStorage.setItem(chave, JSON.stringify([...jaAlertados]))
-}
-
 async function testarAlertasAgora() {
   const cfg = configAPI.value
   const pronto = cfg.provider === 'zapi' ? (cfg.zInstanceId && cfg.zToken) : (cfg.url && cfg.token)
@@ -6361,33 +6287,17 @@ async function testarAlertasAgora() {
 
   $q.notify({ icon: 'hourglass_empty', color: 'primary', message: 'Enviando resumo...', position: 'top', timeout: 2000 })
 
-  // Sincroniza dados com o servidor antes de testar
-  await sincronizarServidor()
-
   const msg = montarMensagemConsolidada(processos, historico.value, aguardandoVencidos)
   if (!msg) {
     $q.notify({ icon: 'info', color: 'info', message: 'Nenhum processo urgente ou vencido encontrado.', position: 'top', timeout: 3500 })
     return
   }
 
-  const results = await Promise.all(NUMEROS_ALERTA.map(num => enviarWhatsAppPara(num, msg)))
-
-  if (results.some(ok => ok)) {
-    $q.notify({ icon: 'check_circle', color: 'positive', message: `Resumo enviado para ${NUMEROS_ALERTA.length} número(s)!`, position: 'top', timeout: 4000 })
+  if (await enviarWhatsAppPara(NUMERO_TESTE_ALERTA, msg)) {
+    $q.notify({ icon: 'check_circle', color: 'positive', message: `Teste enviado para ${NUMERO_TESTE_ALERTA}!`, position: 'top', timeout: 4000 })
   } else {
     $q.notify({ icon: 'error', color: 'negative', message: 'Falha ao enviar. Verifique as credenciais da API.', position: 'top', timeout: 4000 })
   }
-}
-
-async function sincronizarServidor() {
-  if (import.meta.env.DEV) return
-  try {
-    await fetch('/api/sync', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ registros: registros.value, config: configAPI.value }),
-    })
-  } catch { /* silencioso */ }
 }
 
 async function salvarConfig() {
@@ -7750,7 +7660,6 @@ onMounted(async () => {
     dispararNotificacoes()
   }
   notifInterval = setInterval(dispararNotificacoes, 30 * 60 * 1000)
-  agendarProximoAlerta()
   await migrarAgendadosLocais()
   await carregarEmailsAgendados()
   iniciarVerificadorEmails()
@@ -7789,7 +7698,6 @@ function _flushEtapas() {
 
 onUnmounted(() => {
   clearInterval(notifInterval)
-  clearTimeout(alertaInterval)
   clearInterval(_emailCheckInterval)
   _flushEtapas()
 })
