@@ -19,6 +19,10 @@ export default {
 
   async fetch(request, env) {
     const url = new URL(request.url)
+    // Rotas /test* disparam mensagens de verdade para a equipe: exigem o CRON_SECRET
+    if (url.pathname.startsWith('/test') && !autorizado(request, env)) {
+      return new Response('Não autorizado', { status: 401 })
+    }
     if (url.pathname === '/test') {
       await run(env, true)
       return new Response('✅ Alertas processados', { status: 200 })
@@ -36,6 +40,11 @@ export default {
     }
     return new Response('WMS Alertas Worker — OK', { status: 200 })
   },
+}
+
+// Sem CRON_SECRET configurado, nega tudo
+function autorizado(request, env) {
+  return !!env.CRON_SECRET && request.headers.get('Authorization') === `Bearer ${env.CRON_SECRET}`
 }
 
 // ── Fila de e-mails agendados ──

@@ -7,7 +7,8 @@ preview_urls = false
 # Cron: 07:50 BRT (UTC-3) = 10:50 UTC | 15:00 BRT = 18:00 UTC
 # O */5 é a fila de e-mails agendados (worker/index.js separa por event.cron).
 [triggers]
-crons = ["50 10 * * 1-5", "0 18 * * 1-5", "*/5 * * * *"]
+# Na Cloudflare 1 = domingo, então 1-5 seria domingo a quinta. Usar os nomes.
+crons = ["50 10 * * mon-fri", "0 18 * * mon-fri", "*/5 * * * *"]
 
 [vars]
 SUPABASE_URL    = "https://uysamynplejghdmxlrfk.supabase.co"
