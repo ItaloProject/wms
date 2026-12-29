@@ -1,19 +1,20 @@
 import nodemailer from 'nodemailer'
+import { exigirSessao } from './_sessao.js'
 
 // Envia e-mail transacional via Gmail SMTP (App Password).
 // Credenciais ficam em variáveis de ambiente do Vercel (nunca no navegador):
 //   GMAIL_USER          → ex: italo.fontes2026@gmail.com
 //   GMAIL_APP_PASSWORD  → senha de app de 16 caracteres gerada no Google
 //
+// Só para usuários logados: Authorization: Bearer <access_token do Supabase>
+//
 // Corpo esperado (POST JSON):
 //   { to: string|string[], subject, text, attachments: [{ filename, content(base64) }] }
 export default async function handler(req, res) {
-  res.setHeader('Access-Control-Allow-Origin', '*')
-  res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS')
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type')
+  if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' })
 
-  if (req.method === 'OPTIONS') return res.status(200).end()
-  if (req.method !== 'POST')   return res.status(405).json({ error: 'Method not allowed' })
+  const sessao = await exigirSessao(req)
+  if (!sessao.user) return res.status(sessao.status).json({ error: sessao.error })
 
   const user = process.env.GMAIL_USER
   const pass = process.env.GMAIL_APP_PASSWORD

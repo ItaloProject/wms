@@ -3334,6 +3334,7 @@ import * as XLSX from 'xlsx'
 import { supabase, processoToDb, processoFromDb, historicoToDb, historicoFromDb, configToDb, configFromDb } from '../lib/supabase.js'
 import { definirSuspensaoSistema, listarUsuariosAcesso, definirAcessoUsuario } from '../lib/sistema.js'
 import { r2Upload, r2Delete, r2ViewUrl, r2DownloadUrl } from '../lib/r2.js'
+import { postarEmail } from '../lib/email.js'
 
 const $q     = useQuasar()
 const router = useRouter()
@@ -4194,15 +4195,11 @@ async function enviarRelatorioEmail(relatorioSnap, docsSnap) {
     const tipo        = processoBaixaEnvio.value || 'Processo'
     const empresa     = empresaBaixaEnvio.value  || ''
     const todosAnexos = await anexosParaEnvio(relatorioSnap, docsSnap)
-    const res = await fetch('/api/enviar-email', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        to:          emailsBaixa.map(e => e.email),
-        subject:     `${tipo} – ${empresa}`,
-        text:        `${tipo}\nEmpresa: ${empresa}\n\nSegue o relatório e documentos em anexo.\n\nAtenciosamente,\nWMS Consultoria`,
-        attachments: todosAnexos.map(a => ({ filename: a.nome, content: a.base64 })),
-      }),
+    const res = await postarEmail({
+      to:          emailsBaixa.map(e => e.email),
+      subject:     `${tipo} – ${empresa}`,
+      text:        `${tipo}\nEmpresa: ${empresa}\n\nSegue o relatório e documentos em anexo.\n\nAtenciosamente,\nWMS Consultoria`,
+      attachments: todosAnexos.map(a => ({ filename: a.nome, content: a.base64 })),
     })
     if (!res.ok) {
       const msg = await res.text().catch(() => res.status)
@@ -6941,11 +6938,7 @@ async function confirmarEmail() {
     emailEnviando.value = true
     try {
       const attachments = await anexosEmailDoProcesso(emailDialogProcessoId.value, emailDialogEmpresa.value)
-      const res = await fetch('/api/enviar-email', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ to: toList, subject: emailAssunto.value.trim(), text: emailMensagem.value.trim(), attachments }),
-      })
+      const res = await postarEmail({ to: toList, subject: emailAssunto.value.trim(), text: emailMensagem.value.trim(), attachments })
       const json = await res.json()
       if (!res.ok) throw new Error(json.error || 'Erro ao enviar')
       await registrarEmailEnviado(emailDialogProcessoId.value, emailDialogEmpresa.value, toList.join(', '), emailAssunto.value.trim())
